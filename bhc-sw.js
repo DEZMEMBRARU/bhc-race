@@ -8,3 +8,18 @@ self.addEventListener('fetch', event => {
     { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
   )));
 });
+
+self.addEventListener('push',event=>{
+  let data={};
+  try{data=event.data?.json()||{}}catch{}
+  const messages={assigned:'Ai primit o sarcină în echipa BHC.',today:'Ai o sarcină programată sau cu termen astăzi.',test:'Notificările funcționează pe acest dispozitiv.'};
+  event.waitUntil(self.registration.showNotification('Bârlad Hills Challenge',{
+    body:messages[data.kind]||'Verifică sarcinile tale.',icon:'./bhc-192.png',tag:data.tag||'bhc'
+  }));
+});
+self.addEventListener('notificationclick',event=>{
+  event.notification.close();
+  const url=new URL('BHC_Race_HQ_2027.html',self.registration.scope);
+  url.searchParams.set('notificare','sarcini');
+  event.waitUntil(clients.openWindow(url.href));
+});

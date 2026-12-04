@@ -107,19 +107,11 @@ h1,h2,h3,h4,b,strong,th,dt,label,legend,summary{font-weight:400}
  <div class="logo"><div class="logo-mark">BH</div><div><strong>BÂRLAD HILLS<br>CHALLENGE</strong><small>RACE HQ · 2027</small></div></div>
  <div class="side-label">ORGANIZARE</div>
  <div class="nav-links" id="navlinks">
-  <button class="nav-item active" data-view="dashboard"><span class="nav-symbol">◈</span> Panou general</button>
-  <button class="nav-item" data-view="calendar"><span class="nav-symbol">▦</span> Calendar competiții</button>
-  <button class="nav-item" data-view="dates"><span class="nav-symbol">✦</span> Date propuse</button>
-  <button class="nav-item" data-view="routes"><span class="nav-symbol">⌁</span> Trasee & GPX</button>
-  <button class="nav-item" data-view="venues"><span class="nav-symbol">⌖</span> Start & finish</button>
-  <button class="nav-item" data-view="tasks"><span class="nav-symbol">☑</span> Sarcini & echipă</button>
-  <button class="nav-item" data-view="participants"><span class="nav-symbol">✓</span> Participanți și kituri</button>
-  <button class="nav-item" data-view="schedule"><span class="nav-symbol">◷</span> Program & riscuri</button>
-  <button class="nav-item" data-view="admin" hidden><span class="nav-symbol">⚙</span> Administrare</button>
-  <button class="nav-item" data-view="budget"><span class="nav-symbol">◉</span> Buget & parteneri</button>
-  <button class="nav-item" data-view="meetings"><span class="nav-symbol">▤</span> Ședințe & decizii</button>
- </div>
- <button class="nav-item" data-action="history"><span class="nav-symbol">◷</span> Istoric modificări</button><div class="side-foot"><span id="calendar-status" role="status"></span><div style="margin-top:8px">Traseele și celelalte module locale se salvează în browser.</div></div>
+<button class="nav-item active" data-view="dashboard"><span class="nav-symbol">◈</span> Panou general</button>
+<button class="nav-item" data-view="tasks"><span class="nav-symbol">☑</span> Sarcini & echipă</button>
+<button class="nav-item" data-view="calendar"><span class="nav-symbol">▦</span> Calendar competiții</button>
+<button class="nav-item" data-view="budget"><span class="nav-symbol">◉</span> Buget & parteneri</button>
+<button class="nav-item" data-action="sections">☰ Meniu</button></div><div class="side-foot"><span id="calendar-status" role="status"></span><div style="margin-top:8px">Traseele și celelalte module locale se salvează în browser.</div></div>
 </aside>
 <div class="main-shell">
  <div class="topbar"><div class="top-left"><button class="btn sm" id="menu-toggle" aria-expanded="true">☰ Meniu</button><span class="top-title">BHC · CENTRU DE COMANDĂ</span><span class="top-sub" id="topview">Organizare 2027</span></div><div class="top-actions"><button class="btn sm" id="alerts-btn" data-action="alerts" aria-label="Notificări">🔔</button><button class="btn sm" id="calendar-account" data-action="calendar-account">Conectare calendar</button><button class="btn sm ghost" id="presentation-btn" data-action="presentation">▣ Mod prezentare</button><button class="btn sm primary" data-action="addtask">＋ Sarcină</button></div></div>
@@ -745,7 +737,7 @@ function linkedRaceTask(link,title,owner,date='',notes='',area='Logistică'){
 function editRisk(id=null){const r=state.risks.find(x=>x.id===id)||{};currentEdit={type:'risk',id};modal(id?'Modifică riscul':'Risc nou',`<form data-form="risk">${label('Risc identificat',input('title',r.title||'','text','required'))}<div class="three-fields">${label('Categorie',select('category',['Meteo','Siguranță','Autorizații','Logistică','Medical','Financiar','Voluntari','General'],r.category||'General'))}${label('Gravitate',select('severity',[[1,'1 – redusă'],[2,'2'],[3,'3'],[4,'4'],[5,'5 – critică']],Number(r.severity)||3))}${label('Probabilitate',select('probability',[[1,'1 – rară'],[2,'2'],[3,'3'],[4,'4'],[5,'5 – foarte posibilă']],Number(r.probability)||3))}</div><div class="two-fields">${label('Status',select('status',['de evaluat','în analiză','măsuri în lucru','rezolvat'],r.status||'de evaluat'))}${label('Responsabil',input('owner',r.owner||''))}</div>${label('Măsuri preventive / plan B',textarea('mitigation',r.mitigation||'','rows="4"'))}${footer('Salvează riscul',!!id)}</form>`)}
 /* budget */
 const compactViews=new Set(['dashboard','tasks','calendar']);
-const accountRoles={admin:'Admin',organizer:'Organizator',user:'User'};
+const accountRoles={admin:'Admin',organizer:'Organizator',user:'Voluntar'};
 let layoutInitialized=false, compactMode=true, mobileTaskScope='mine', mobileTaskStatus='open';
 let adminAccounts=[], adminError='', partnerReady=false, partnerError=false, reminderDate='';
 let localPartners=state.partners;
@@ -792,19 +784,46 @@ function renderCompactTasks(){
 }
 function renderAdmin(){
  if(!calendarMember?.is_admin)return '';
- const header=heading('Administrare','Conturi și sarcini',planButton('refresh-calendar','Actualizează'));
+ const header=heading('Administrare','Conturi și sarcini',planButton('create-member','Creează cont','',true));
  if(adminError)return header+`<p>${esc(adminError)}</p>`;
  return header+`<section class="panel"><div class="table-wrap"><table class="tbl">
  <thead><tr><th>Cont</th><th>Rol</th><th>Deschise</th><th>Finalizate</th><th>Total atribuite</th><th>Create</th><th></th></tr></thead>
  <tbody>${adminAccounts.map(a=>`<tr><td>${esc(a.display_name)}</td><td>${accountRoles[accessRole(a)]}</td><td>${a.assigned-a.completed}</td><td>${a.completed}</td><td>${a.assigned}</td><td>${a.authored}</td>
  <td>${a.is_admin?'':planButton('edit-member-role','Schimbă rolul',a.user_id)}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
+function newMemberForm(){
+ if(!calendarMember?.is_admin)return;
+ modal('Creează cont',`<form data-form="create-member" autocomplete="off">
+ ${label('Nume afișat',input('name','','text','required maxlength="100"'))}
+ ${label('E-mail',input('email','','email','required maxlength="254"'))}
+ ${label('Parolă (minimum 8 caractere)',input('password','','password','required minlength="8" autocomplete="new-password"'))}
+ ${label('Rol',select('role',[['user','Voluntar'],['organizer','Organizator']],'user'))}
+ <p role="alert"></p><div class="dialog-footer">${planButton('close','Anulează')}<button class="btn primary" type="submit">Creează cont</button></div></form>`);
+}
+async function createMember(form,data){
+ if(!calendarMember?.is_admin||form.dataset.saving)return;
+ const generation=calendarGeneration,submit=form.querySelector('[type=submit]'),err=form.querySelector('[role=alert]');
+ form.dataset.saving='1';submit.disabled=true;err.textContent='';
+ try{
+  const {error}=await db.functions.invoke('bhc-create-member',{body:data});
+  if(error){
+   let message='Serviciul de creare a conturilor este indisponibil. Verifică activarea funcției în Supabase.';
+   try{message=(await error.context.json()).message||message}catch{}
+   throw Error(message);
+  }
+  form.reset();
+  if(generation!==calendarGeneration)return;
+  if(form.isConnected)closeModal();
+  toast('Cont creat. Membrul se poate conecta.');await refreshCalendar();
+ }catch(e){err.textContent=e.message}
+ finally{delete form.dataset.saving;submit.disabled=false}
+}
 function editMemberRole(id){
  if(!calendarMember?.is_admin)return;
  const account=adminAccounts.find(a=>a.user_id===id&&!a.is_admin);
  if(!account)return;
  modal('Rol · '+account.display_name,`<form data-form="member-role"><input type="hidden" name="memberId" value="${esc(id)}">
- ${label('Rol',select('role',[['user','User'],['organizer','Organizator']],accessRole(account)))}
+ ${label('Rol',select('role',[['user','Voluntar'],['organizer','Organizator']],accessRole(account)))}
  <div class="dialog-footer"><button class="btn" type="button" data-action="close">Anulează</button><button class="btn primary" type="submit">Salvează rolul</button></div></form>`);
 }
 async function saveMemberRole(d){
@@ -860,9 +879,56 @@ function activeAlerts(){
  }
  return alerts.sort((a,b)=>a.date.localeCompare(b.date));
 }
+function pushSupported(){
+ return window.isSecureContext && 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+}
+async function pushRpc(op,sub){
+ const {data,error}=await db.rpc('bhc_push_device',{op,sub:sub.toJSON()});
+ if(error)throw Error(error.message);
+ return data;
+}
+async function pushRegistration(){
+ const reg=await navigator.serviceWorker.getRegistration(new URL('./BHC_Race_HQ_2027.html',location.href));
+ if(!reg?.active)throw Error('Redeschide pagina după publicarea pachetului mobil.');
+ return reg;
+}
+async function pushSettings(){
+ const box=$('push-settings');
+ if(!box)return;
+ if(!pushSupported()){box.textContent='Pe iPhone deschide aplicația instalată pe ecranul principal (iOS 16.4+). Pe Android folosește un browser compatibil, prin HTTPS.';return}
+ if(Notification.permission==='denied'){box.textContent='Notificările sunt blocate. Permite-le în setările telefonului sau ale browserului și redeschide aplicația.';return}
+ try{
+  const {error,data}=await db.rpc('bhc_push_key');
+  if(error||!data)throw Error('Administratorul trebuie să activeze serviciul push în Supabase.');
+  const reg=await pushRegistration(),sub=await reg.pushManager.getSubscription();
+  const enabled=sub&&await pushRpc('status',sub);
+  box.innerHTML=enabled?'Notificări active pe acest telefon. '+planButton('push-test','Trimite test')+planButton('push-disable','Dezactivează'):planButton('push-enable','Activează notificările pe acest telefon','',true);
+ }catch(e){box.textContent=e.message}
+}
+async function changePush(op,button){
+ button.disabled=true;
+ try{
+  if(op==='enable'&&await Notification.requestPermission()!=='granted')throw Error('Permisiunea pentru notificări nu a fost acordată.');
+  const reg=await pushRegistration();let sub=await reg.pushManager.getSubscription();
+  if(op==='enable'){
+   const {data:key,error}=await db.rpc('bhc_push_key');if(error)throw Error(error.message);
+   if(sub&&!await pushRpc('status',sub)){await sub.unsubscribe();sub=null}
+   const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+   sub=sub||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+   await pushRpc('enable',sub);
+  }else if(sub){
+   const ok=await pushRpc(op,sub);
+   if(op==='disable')await sub.unsubscribe();
+   if(op==='test'&&ok)toast('Test programat pentru următoarea verificare.');
+  }
+  await pushSettings();
+ }catch(e){toast(e.message)}finally{button.disabled=false}
+}
+
 function notifications(){
  const alerts=activeAlerts();
- modal('Notificări',`<div class="item-list">${alerts.map(a=>`<div class="item"><p>${a.date<contactToday()?'Termen depășit':a.date===contactToday()?'Astăzi':'Urmează'} · ${fmtDate(a.date)}</p>${planButton(a.action,a.title,a.id)}</div>`).join('')||'<p>Nu ai notificări active.</p>'}</div><div class="dialog-footer">${planButton('install-app','Instalează aplicația')}</div>`);
+ modal('Notificări',`<div id="push-settings" class="item" role="status">Se verifică notificările…</div><div class="item-list">${alerts.map(a=>`<div class="item"><p>${a.date<contactToday()?'Termen depășit':a.date===contactToday()?'Astăzi':'Urmează'} · ${fmtDate(a.date)}</p>${planButton(a.action,a.title,a.id)}</div>`).join('')||'<p>Nu ai notificări active.</p>'}</div><div class="dialog-footer">${planButton('install-app','Instalează aplicația')}</div>`);
+ void pushSettings();
 }
 let installPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
@@ -1290,6 +1356,7 @@ function replaceItem(type,record,id){if(!id&&calendarMember){record.authorName=c
 async function parseGPX(file){const xml=new DOMParser().parseFromString(await file.text(),'application/xml');if(xml.querySelector('parsererror'))throw Error('Fișierul nu este XML GPX valid.');let pts=[...xml.getElementsByTagNameNS('*','trkpt')];if(!pts.length)pts=[...xml.getElementsByTagNameNS('*','rtept')];if(!pts.length)pts=[...xml.getElementsByTagName('trkpt')];if(!pts.length)pts=[...xml.getElementsByTagName('rtept')];const data=pts.map(p=>{const lat=Number(p.getAttribute('lat')||NaN),lon=Number(p.getAttribute('lon')||NaN);const ele=[...p.children].find(x=>x.localName==='ele');return {lat,lon,segment:p.parentNode,ele:ele?Number(ele.textContent):null}}).filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180);if(data.length<2)throw Error('GPX-ul trebuie să conțină minimum două puncte GPS.');let total=0,asc=0;data[0].km=0;for(let i=1;i<data.length;i++){const a=data[i-1],b=data[i],x=(b.lat-a.lat)*Math.PI/180,y=(b.lon-a.lon)*Math.PI/180,h=Math.sin(x/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(y/2)**2;const dist=6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));if(a.segment!==b.segment){b.km=total;continue}total+=dist;b.km=total;if(Number.isFinite(a.ele)&&Number.isFinite(b.ele)){const diff=b.ele-a.ele;if(diff>=3&&diff<150)asc+=diff}}const step=Math.max(1,Math.ceil(data.length/1200));const samples=data.filter((x,i)=>i%step===0||i===data.length-1);const kmAt=samples.map(p=>Number(p.km.toFixed(2)));const coords=samples.map(x=>[Number(x.lat.toFixed(6)),Number(x.lon.toFixed(6))]);return {km:Number(total.toFixed(2)),ascent:Math.round(asc),coords,kmAt};}
 /* Save forms */
 document.addEventListener('submit',async ev=>{const form=ev.target.closest('form[data-form]');if(!form)return;ev.preventDefault();const kind=form.dataset.form,d=getFormData(form),id=currentEdit.id,old=state[({event:'events',task:'tasks',route:'routes',venue:'venues',equipment:'equipment',budget:'budget',partner:'partners',meeting:'meetings',decision:'decisions',agenda:'agenda',risk:'risks'})[kind]]?.find(x=>x.id===id)||{};
+ if(kind==='create-member')return createMember(form,d);
  if(kind==='member-role')return saveMemberRole(d);
  if(kind==='budget'&&!canBudget())return;
  if(planTables[kind])return savePlan(form);
@@ -1322,15 +1389,21 @@ function exportJson(){download('BHC_Race_HQ_2027_backup.json',JSON.stringify({..
 function exportCsv(){const fields=['start','end','title','category','place','status','importance','sourceVerified','links','notes'],rows=[fields,...state.events.map(e=>fields.map(f=>f==='links'?(e.links||[]).join(' | '):f==='importance'?level(e):e[f]??''))];const csv='\ufeff'+rows.map(row=>row.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(';')).join('\r\n');download('BHC_calendar_2027.csv',csv,'text/csv;charset=utf-8');}
 function togglePresentation(){if(view!=='calendar'){setView('calendar')}presentation=!presentation;document.body.classList.toggle('presentation',presentation);$('presentation-btn').textContent=presentation?'✕ Ieși din prezentare':'▣ Mod prezentare';}
 function handleAction(el){const a=el.dataset.action,id=el.dataset.id,date=el.dataset.date;switch(a){
+case 'push-enable':case 'push-disable':case 'push-test':void changePush(a.slice(5),el);break;
 case 'alerts':notifications();break;
 case 'install-app':void installApp();break;
 case 'sections':{
  if(!canBudget())break;
- const links=[...document.querySelectorAll('#navlinks [data-view]')].filter(b=>canView(b.dataset.view));
- modal('Secțiuni',`<div class="section-list">${links.map(b=>`<button class="btn" data-view="${esc(b.dataset.view)}" aria-current="${view===b.dataset.view?'page':'false'}">${esc(b.textContent.trim())}</button>`).join('')}<button class="btn" data-action="history">◷ Istoric modificări</button></div>`);
+ const groups=[
+  ['Concurs',[['dates','Date propuse'],['routes','Trasee și GPX'],['venues','Start și finish'],['participants','Participanți și kituri']]],
+  ['Echipă',[['schedule','Program și riscuri'],['meetings','Ședințe și decizii'],['admin','Administrare']]]
+ ];
+ modal('Meniu',groups.map(([group,items])=>`<section><h3>${group}</h3><div class="section-list">${items.filter(([key])=>canView(key)).map(([key,title])=>`<button class="btn" data-view="${key}">${title}</button>`).join('')}</div></section>`).join('')+planButton('history','Istoric modificări'));
+
  break;
 }
 case 'layout-switch':switchLayout(id);break;
+case 'create-member':newMemberForm();break;
 case 'edit-member-role':editMemberRole(id);break;
 case 'mobile-scope':mobileTaskScope=id;setView('tasks');break;
 case 'mobile-status':mobileTaskStatus=id;render();break;
@@ -1506,6 +1579,10 @@ async function refreshCalendar() {
       if(matchMedia('(max-width:700px)').matches)view='dashboard';
       try{if(!localStorage.getItem('bhc-layout:'+calendarUser.id))compactMode=false}catch{}
     }
+    if(member&&!layoutInitialized&&new URL(location.href).searchParams.get('notificare')==='sarcini'){
+      view='tasks';mobileTaskScope='mine';mobileTaskStatus='open';
+      const clean=new URL(location.href);clean.searchParams.delete('notificare');history.replaceState(history.state,'',clean);
+    }
     layoutInitialized=true;
     if(roleChanged&&calendarReady){closeModal();if($('history-dialog').open)$('history-dialog').close();render()}
     if (!member) {
@@ -1653,6 +1730,11 @@ document.addEventListener('submit', async ev => {
 async function signOutCalendar() {
   if (calendarBusy) return;
   try {
+    if(pushSupported()){
+      try{const sub=await (await pushRegistration()).pushManager.getSubscription();
+        if(sub){try{await pushRpc('disable',sub)}finally{await sub.unsubscribe()}}
+      }catch{}
+    }
     const {error} = await db.auth.signOut({scope: 'local'});
     if (error) throw error;
   } catch (error) {
