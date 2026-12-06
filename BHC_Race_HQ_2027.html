@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>if(location.pathname.startsWith('/bhc_race_hq_2027/task/')){const base=document.createElement('base');base.href=location.origin+'/';document.head.append(base)}</script>
 <link rel="manifest" href="./bhc.webmanifest"><link rel="apple-touch-icon" href="./bhc-192.png">
 <meta name="theme-color" content="#183921">
 <title>Bârlad Hills Challenge · Race HQ 2027</title>
@@ -901,6 +902,25 @@ async function saveStep(form){
  finally{delete form.dataset.saving;submit.disabled=false;field.readOnly=false}
 }
 
+const taskLinkBase='https://deploy-preview-1--bhc-race-qzif.netlify.app/bhc_race_hq_2027/task/';
+function taskPermalink(id){return taskLinkBase+encodeURIComponent(id)+'/'}
+function linkedTaskId(path){
+ const m=/^\/bhc_race_hq_2027\/task\/([^/]+)\/?$/.exec(path);
+ if(!m)return '';
+ try{return decodeURIComponent(m[1])}catch{return ''}
+}
+let requestedTask=linkedTaskId(location.pathname);
+function openRequestedTask(){
+ if(!requestedTask||!calendarReady)return;
+ const id=requestedTask;requestedTask='';
+ if(!permitted('tasks')||!state.tasks.some(t=>t.id===id)){modal('Sarcină indisponibilă','<p>Sarcina a fost ștearsă sau contul tău nu are acces la ea.</p>');return}
+ setView('tasks');taskDetails(id);
+}
+async function copyTaskLink(id){
+ const url=taskPermalink(id);
+ try{await navigator.clipboard.writeText(url);toast('Linkul sarcinii a fost copiat.')}
+ catch{prompt('Copiază linkul sarcinii',url)}
+}
 function taskDetails(id){
  const t=state.tasks.find(x=>x.id===id);
  if(!t)return toast('Sarcina nu mai este disponibilă.');
@@ -909,7 +929,7 @@ function taskDetails(id){
  const rows=[['Momente în program',moments.map(a=>a.title).join(', ')],['Checkpoint',point?.name],['Resursă',point?.needs?.find(n=>n.id===t.needId)?.name],['Responsabili',taskOwners(t)],['Domeniu',domainName(t.area)],['Prioritate',t.priority],['Data desfășurării',t.scheduled&&fmtDate(t.scheduled)],['Termen limită',t.due&&fmtDate(t.due)],['Adăugată de',t.authorName||'Autor neînregistrat'],['Furnizor / platformă',t.supplier],['Cantitate',t.qty],['Preț unitar',t.price&&euro(t.price)],['Cost estimat',t.qty&&t.price&&euro(taskCost(t))],['Preț introdus de',t.priceAuthor]];
  const description=t.notes?.trim()?`<p class="task-description">${esc(t.notes)}</p>`:'';
  const sub=t.status!=='done'&&permitted('tasks','create')?planButton('subtask','＋ Subsarcină',id):'';
- modal(t.title,`${description}<dl class="task-facts">${rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${dependencyTasks(t).length?`<h3>Depinde de</h3>${dependencyTasks(t).map(x=>`<p><button class="date-link" data-action="task-details" data-id="${esc(x.id)}">${esc(x.title)}</button> ${taskStatus(x.status)}</p>`).join('')}`:''}${subtaskLinks(t)}${taskControls(t,true)}<div class="sheet-tools">${addInfoButton(id)}${planButton('step-journal','Jurnal',id)}${sub}${planButton('edittask','Editează',id)}${historyButton('task',id)}</div>`,taskStatus(t.status));
+ modal(t.title,`${description}<dl class="task-facts">${rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${dependencyTasks(t).length?`<h3>Depinde de</h3>${dependencyTasks(t).map(x=>`<p><button class="date-link" data-action="task-details" data-id="${esc(x.id)}">${esc(x.title)}</button> ${taskStatus(x.status)}</p>`).join('')}`:''}${subtaskLinks(t)}${taskControls(t,true)}<div class="sheet-tools">${addInfoButton(id)}${planButton('step-journal','Jurnal',id)}${sub}${planButton('edittask','Editează',id)}${historyButton('task',id)}${planButton('copy-task-link','Copiază linkul',id)}</div>`,taskStatus(t.status));
 }
 function personalTasks(){
  if(!calendarReady||!calendarMember||!calendarUser)return '';
@@ -1337,7 +1357,7 @@ async function pushRpc(op,sub){
  return data;
 }
 async function pushRegistration(){
- const reg=await navigator.serviceWorker.getRegistration(new URL('./BHC_Race_HQ_2027.html',location.href));
+ const reg=await navigator.serviceWorker.getRegistration(new URL('./BHC_Race_HQ_2027.html',document.baseURI));
  if(!reg?.active)throw Error('Redeschide pagina după publicarea pachetului mobil.');
  return reg;
 }
@@ -1871,6 +1891,7 @@ case 'sections':{
 }
 case 'layout-switch':switchLayout(id);break;
 case 'delete-item':deleteItem(el.dataset.kind,id);break;
+case 'copy-task-link':void copyTaskLink(id);break;
 case 'step-journal':stepJournal(id);break;
 case 'add-step':stepJournal(id,true);break;
 case 'steps-more':void loadSteps(el.closest('.step-journal'));break;
@@ -2137,7 +2158,7 @@ async function refreshCalendar() {
         }
       }
     }
-    accessScreen('member');
+    accessScreen('member');openRequestedTask();
     calendarStatus('Calendar online · ' + member.display_name);
   } catch (error) {
     if(current()&&!calendarReady)accessScreen('retry','Panoul nu s-a putut încărca. '+error.message);
