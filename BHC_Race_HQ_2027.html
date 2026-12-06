@@ -740,7 +740,8 @@ async function savePlan(form,remove=false,edit=currentEdit,payload=null){
     save();
    }
    if(!payload)closeModal();
-   toast(payload&&edit.type==='partner'?'Contact înregistrat.':payload?(payload.kitStatus==='handed'?'Kit predat.':'Predarea a fost anulată.'):remove?'Element șters.':'Salvat pentru echipă.');
+   toast(payload&&edit.type==='partner'?'Fișa sponsorului a fost actualizată.':payload?(payload.kitStatus==='handed'?'Kit predat.':'Predarea a fost anulată.'):remove?'Element șters.':'Salvat pentru echipă.');
+   return true;
  }catch(e){alert(e.message)}finally{calendarBusy=false;await refreshCalendar()}
 }
 async function fetchGPX(id){
@@ -866,7 +867,8 @@ function finishButton(t){
  if(!permitted('tasks','edit')||(t.id.startsWith('bhc-follow:')&&!permitted('budget','edit')))return '';
  const blocked=openRequirements(t);
  if(blocked.length)return `<button class="btn sm" type="button" disabled title="${esc(blocked.join(' · '))}">Finalizare blocată</button>`;
- return planButton('finish-task',t.id.startsWith('bhc-follow:')?'Încheie urmărirea':'Finalizează',t.id,true);
+ const caption=t.followKind==='first-contact'?'Am efectuat primul contact':t.id.startsWith('bhc-follow:')?'Încheie urmărirea':'Finalizează';
+ return planButton('finish-task',caption,t.id,true);
 }
 
 function reachesTask(start,target,seen=new Set()){
@@ -885,7 +887,13 @@ function waitingLabel(t){
  return open.length?`<span class="waiting-label">Așteaptă: ${open.map(esc).join(' · ')}</span>`:'';
 }
 function quickOwner(t){
- if(!calendarReady||!calendarMember?.is_admin||t.id.startsWith('bhc-follow:'))return '';
+ if(!calendarReady)return '';
+ if(t.id.startsWith('bhc-follow:')){
+  const p=state.partners.find(p=>p.id===t.partnerId);
+  if(!p||t.status==='done'||!sponsorOwners||!permitted('tasks','edit')||!permitted('budget','edit'))return '';
+  return `<span class="quick-owner"><span class="owner-choice"><span aria-hidden="true">${esc(partnerOwnerName(p))}</span><select data-linked-owner="${esc(t.id)}" data-task-rev="${t.rev}" data-partner-rev="${p.rev}" aria-label="Responsabil pentru ${esc(p.name)}">${option(sponsorOwnerChoices(partnerOwnerId(p),partnerOwnerName(p)),partnerOwnerId(p))}</select></span></span>`;
+ }
+ if(!calendarMember?.is_admin)return '';
  const people=roster.map(m=>[m.user_id,m.display_name]);
  if(t.assignee&&!people.some(([id])=>id===t.assignee))people.push([t.assignee,t.owner||'Responsabil anterior']);
  return `<span class="quick-owner"><span class="owner-choice"><span aria-hidden="true">${esc(people.find(([key])=>key===t.assignee)?.[1]||'Neatribuit')}</span><select data-owner-task="${esc(t.id)}" data-rev="${Number(t.rev)}" aria-label="Responsabil pentru ${esc(t.title)}">${option([['','Neatribuit'],...people],t.assignee||'')}</select></span>${(t.helpers||[]).filter(h=>h.id!==t.assignee).map(h=>esc(roster.find(m=>m.user_id===h.id)?.display_name||h.name)).filter(Boolean).map(n=>' · '+n).join('')}</span>`;
@@ -907,7 +915,23 @@ async function setQuickOwner(field){
  }catch(e){if(generation===calendarGeneration)toast(e.message)}
  finally{calendarBusy=false;if(generation===calendarGeneration){render();await refreshCalendar()}}
 }
-document.addEventListener('change',e=>{if(e.target.matches('[data-owner-task]'))void setQuickOwner(e.target)});
+async function setLinkedOwner(field){
+ const task=state.tasks.find(t=>t.id===field.dataset.linkedOwner);
+ const p=state.partners.find(p=>p.id===task?.partnerId);
+ const selected=field.value;
+ if(p)field.value=partnerOwnerId(p);
+ if(calendarBusy)return toast('Așteaptă salvarea în curs.');
+ if(!permitted('tasks','edit')||!permitted('budget','edit'))return;
+ if(!p||p.rev!==Number(field.dataset.partnerRev)||task.rev!==Number(field.dataset.taskRev)||task.status==='done')return toast('Urmărirea s-a schimbat. Redeschide sarcina.');
+ if(!sponsorOwners?.some(m=>m.user_id===selected))return;
+ const edit={type:'partner',id:p.id,rev:p.rev,generation:calendarGeneration};
+ field.disabled=true;
+ try{
+  await savePlan(null,false,edit,{...taskPayload(p),contactOwner:selected});
+  if(edit.generation===calendarGeneration&&field.isConnected&&field.closest('dialog[open]'))taskDetails(task.id);
+ }finally{field.disabled=false}
+}
+document.addEventListener('change',e=>{if(e.target.matches('[data-linked-owner]'))void setLinkedOwner(e.target);else if(e.target.matches('[data-owner-task]'))void setQuickOwner(e.target)});
 function taskRelationLine(t){
  const children=taskChildren(t.id);
  const parent=t.parentId&&state.tasks.find(x=>x.id===t.parentId);
@@ -991,10 +1015,12 @@ function taskDetails(id){
  if(!t)return toast('Sarcina nu mai este disponibilă.');
  const moments=state.agenda.filter(a=>a.id===t.agendaId||(a.taskIds||[]).includes(t.id));
  const point=checkpoints.find(p=>p.id===t.checkpointId);
- const rows=[['Momente în program',moments.map(a=>a.title).join(', ')],['Checkpoint',point?.name],['Resursă',point?.needs?.find(n=>n.id===t.needId)?.name],['Responsabili',taskOwners(t)],['Domeniu',domainName(t.area)],['Prioritate',t.priority],['Data desfășurării',t.scheduled&&fmtDate(t.scheduled)],['Termen limită',t.due&&fmtDate(t.due)],['Adăugată de',t.authorName||'Autor neînregistrat'],['Furnizor / platformă',t.supplier],['Cantitate',t.qty],['Preț unitar',t.price&&euro(t.price)],['Cost estimat',t.qty&&t.price&&euro(taskCost(t))],['Preț introdus de',t.priceAuthor]];
+ const sponsor=t.partnerId&&canBudget()?state.partners.find(p=>p.id===t.partnerId):null;
+ const ownerPicker=sponsor?quickOwner(t):'';
+ const rows=[['Momente în program',moments.map(a=>a.title).join(', ')],['Checkpoint',point?.name],['Resursă',point?.needs?.find(n=>n.id===t.needId)?.name],['Responsabili',ownerPicker?'':taskOwners(t)],['Domeniu',domainName(t.area)],['Prioritate',t.priority],['Data desfășurării',t.scheduled&&fmtDate(t.scheduled)],['Termen limită',t.due&&fmtDate(t.due)],['Adăugată de',t.authorName||'Autor neînregistrat'],['Furnizor / platformă',t.supplier],['Cantitate',t.qty],['Preț unitar',t.price&&euro(t.price)],['Cost estimat',t.qty&&t.price&&euro(taskCost(t))],['Preț introdus de',t.priceAuthor]];
  const description=t.notes?.trim()?`<p class="task-description">${esc(t.notes)}</p>`:'';
  const sub=t.status!=='done'&&permitted('tasks','create')?planButton('subtask','＋ Subsarcină',id):'';
- modal(t.title,`${description}<dl class="task-facts">${rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${dependencyTasks(t).length?`<h3>Depinde de</h3>${dependencyTasks(t).map(x=>`<p><button class="date-link" data-action="task-details" data-id="${esc(x.id)}">${esc(x.title)}</button> ${taskStatus(x.status)}</p>`).join('')}`:''}${subtaskLinks(t)}${taskControls(t,true)}<div class="sheet-tools">${addInfoButton(id)}${planButton('step-journal','Jurnal',id)}${sub}${planButton('edittask','Editează',id)}${historyButton('task',id)}${planButton('copy-task-link','Copiază linkul',id)}</div>`,taskStatus(t.status));
+ modal(t.title,`${sponsor?`<div class="row">${planButton('partner-detail',sponsor.name,sponsor.id)}${ownerPicker?'Responsabil '+ownerPicker:''}</div>`:''}${description}<dl class="task-facts">${rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${dependencyTasks(t).length?`<h3>Depinde de</h3>${dependencyTasks(t).map(x=>`<p><button class="date-link" data-action="task-details" data-id="${esc(x.id)}">${esc(x.title)}</button> ${taskStatus(x.status)}</p>`).join('')}`:''}${subtaskLinks(t)}${taskControls(t,true)}<div class="sheet-tools">${addInfoButton(id)}${planButton('step-journal','Jurnal',id)}${sub}${planButton('edittask','Editează',id)}${historyButton('task',id)}${planButton('copy-task-link','Copiază linkul',id)}</div>`,taskStatus(t.status));
 }
 function personalTasks(){
  if(!calendarReady||!calendarMember||!calendarUser)return '';
@@ -1139,6 +1165,7 @@ function editRisk(id=null){if(!recordReady['risk'])return toast('Lista comună e
 const compactViews=new Set(['dashboard','tasks','calendar']);
 const accountRoles={admin:'Admin',organizer:'Organizator',user:'Voluntar'};
 let layoutInitialized=false, compactMode=true;
+let sponsorOwners=null;
 let adminAccounts=[], adminError='', partnerReady=false, partnerError=false, reminderDate='';
 let localPartners=state.partners;
 state.partners=[];
@@ -1377,15 +1404,17 @@ async function saveMemberRole(d){
  finally{calendarBusy=false;await refreshCalendar()}
 }
 async function readRestrictedData(current){
- const [admin,partners]=await Promise.all([
+ const [admin,partners,owners]=await Promise.all([
   calendarMember?.is_admin?db.rpc('bhc_admin_members'):Promise.resolve({data:[]}),
-  canBudget()?planRows(planTables.partner).then(data=>({data}),error=>({error})):Promise.resolve({data:[]})
+  canBudget()?planRows(planTables.partner).then(data=>({data}),error=>({error})):Promise.resolve({data:[]}),
+  canBudget()?db.rpc('bhc_sponsor_owners'):Promise.resolve({data:null})
  ]);
  if(!current())return false;
  const accounts=admin.data||[],rows=partners.data||[],err=admin.error?.message||'';
  const today=contactToday();
- const changed=(canBudget()&&today!==reminderDate)||JSON.stringify([accounts,rows,err,!!partners.error])!==JSON.stringify([adminAccounts,state.partners,adminError,partnerError]);
- adminAccounts=accounts;adminError=err;state.partners=rows;reminderDate=today;
+ const ownerRows=owners.error?null:owners.data;
+ const changed=JSON.stringify(sponsorOwners)!==JSON.stringify(ownerRows)||(canBudget()&&today!==reminderDate)||JSON.stringify([accounts,rows,err,!!partners.error])!==JSON.stringify([adminAccounts,state.partners,adminError,partnerError]);
+ sponsorOwners=ownerRows;adminAccounts=accounts;adminError=err;state.partners=rows;reminderDate=today;
  partnerReady=canBudget()&&!partners.error;partnerError=!!partners.error;
  return changed;
 }
@@ -1413,7 +1442,7 @@ function activeAlerts(){
   (t.assignee===calendarUser?.id||(t.helpers||[]).some(h=>h.id===calendarUser?.id)))
   .map(t=>({date:t.due,title:t.title,action:'task-details',id:t.id}));
  if(canBudget())for(const p of state.partners){
-  if(p.authorId===calendarUser?.id&&partnerDays(p)<=Number(p.reminderDays||0)&&!['respins','încasat integral'].includes(p.status))
+  if(partnerOwnerId(p)===calendarUser?.id&&partnerDays(p)<=Number(p.reminderDays||0)&&!['respins','încasat integral'].includes(p.status))
    alerts.push({date:p.contactDue,title:(p.nextAction||'Contactează partenerul')+' · '+p.name,action:'partner-detail',id:p.id});
  }
  return alerts.sort((a,b)=>a.date.localeCompare(b.date));
@@ -1501,12 +1530,44 @@ function contactLinks(p){
  const mail=/^[^\s@?#&]+@[^\s@?#&]+\.[^\s@?#&]+$/.test(email)?`<a class="btn" href="mailto:${esc(encodeURIComponent(email).replace('%40','@'))}">✉ ${esc(email)}</a>`:esc(email);
  return `<div class="crm-contact">${call}${mail}</div>`;
 }
+function partnerOwnerId(p){return p.contactOwner||p.authorId||''}
+function partnerOwnerName(p){return memberName(partnerOwnerId(p))||(partnerOwnerId(p)===p.authorId?p.authorName:'')||'Responsabil anterior'}
+function firstContactPending(p){return (p.status||'prospect')==='prospect'&&!p.lastContact&&!Number(p.contactRound)&&!Number(p.received)}
+function activePartnerTask(p){return state.tasks.find(t=>t.partnerId===p.id&&t.id.startsWith('bhc-follow:')&&t.status!=='done')}
+function sponsorOwnerChoices(id,previous){
+ const choices=(sponsorOwners||[]).map(m=>[m.user_id,m.display_name]);
+ if(id&&!choices.some(([key])=>key===id))choices.push([id,previous||memberName(id)||'Responsabil anterior']);
+ return choices;
+}
+function sponsorOwnerField(p){
+ const id=partnerOwnerId(p)||(sponsorOwners?.some(m=>m.user_id===calendarUser.id)?calendarUser.id:'');
+ return label('Responsabil',`<select class="field" name="contactOwner" required>${option([['','Alege responsabilul'],...sponsorOwnerChoices(id,partnerOwnerName(p))],id)}</select>`);
+}
+function sponsorStageField(p){
+ const stage=partnerStage(p);
+ if(Number(p.received)>0)return label('Stadiu',`<span>${esc(stage)}</span><input type="hidden" name="status" value="confirmat">`);
+ return label('Stadiu',select('status',[['prospect','De contactat'],['contactat','Contactat'],['ofertă trimisă','Ofertă trimisă'],['în negociere','În negociere'],['confirmat','Confirmat'],['contract semnat','Contract semnat'],['respins','Respins']],stage));
+}
+function sponsorContactFields(p){
+ const {phone,email}=partnerContacts(p);
+ return label('Persoană de contact',input('contact',p.contact||''))+`<div class="two-fields">${label('Telefon',input('phone',phone,'tel','autocomplete="tel"'))}${label('E-mail',input('email',email,'email','autocomplete="email"'))}</div>`;
+}
+const sponsorSetup='Pentru sincronizarea responsabililor și a primului contact, rulează BHC_sponsori_contact.sql în Supabase.';
 function partnerDetail(id){
  if(!canBudget())return;
  const p=state.partners.find(x=>x.id===id);
  if(!p)return toast('Partenerul nu mai este disponibil.');
- const fields=[['Persoană / date de contact',p.contact],['Responsabil',p.authorName],['Următoarea acțiune',p.nextAction|| (p.contactDue?'Contactează partenerul':'')],['Termen',p.contactDue&&fmtDate(p.contactDue)],['Ultimul contact',p.lastContact&&fmtDate(p.lastContact)],['Sumă convenită',Number(p.pledged)>0&&euro(p.pledged)],['Ultima încasare',Number(p.received)>0&&p.paymentDate&&fmtDate(p.paymentDate)],['Observații',p.notes]];
- modal(p.name,`<div class="row">${pill(partnerStage(p),'blue')} ${esc(p.type||'Partener')}</div>${contactLinks(p)}<p>${esc(moneyLine(p))}</p><dl class="task-facts">${fields.filter(([,v])=>v).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><div class="dialog-footer">${planButton('editpartner','Editează fișa',id,true)}${p.contactDue?planButton('partner-contacted','Încheie urmărirea',id):''}${historyButton('partner',id)}${planButton('close','Închide')}</div>`);
+ const linked=activePartnerTask(p);
+ const editable=permitted('budget','edit')&&sponsorOwners!==null;
+ const fields=[...(!editable?[['Persoană de contact',p.contact],['Responsabil',partnerOwnerName(p)]]:[]),['Următoarea acțiune',p.nextAction],['Termen',p.contactDue&&fmtDate(p.contactDue)],['Ultimul contact',p.lastContact&&fmtDate(p.lastContact)],['Sumă convenită',Number(p.pledged)>0&&euro(p.pledged)],['Ultima încasare',Number(p.received)>0&&p.paymentDate&&fmtDate(p.paymentDate)],['Observații',p.notes]];
+ const editor=editable?`<form data-form="partner-quick" data-id="${esc(id)}" data-rev="${p.rev}" data-generation="${calendarGeneration}">
+ <div class="two-fields">${sponsorStageField(p)}${sponsorOwnerField(p)}</div>${sponsorContactFields(p)}
+ <div class="row"><button class="btn primary" type="submit">Salvează modificările</button>
+ ${(firstContactPending(p)||p.contactDue)&&permitted('tasks','edit')?`<button class="btn" type="submit" value="contact">Am efectuat contactul</button>`:''}</div></form>`:'';
+ modal(p.name,`<div class="row">${pill(partnerStage(p),'blue')} ${esc(p.type||'Partener')}</div>${contactLinks(p)}${moneyLine(p)?`<p>${esc(moneyLine(p))}</p>`:''}${editor}
+ ${permitted('budget','edit')&&sponsorOwners===null?`<p>${sponsorSetup}</p>`:''}
+ <dl class="task-facts">${fields.filter(([,v])=>v).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+ ${linked?planButton('task-details',linked.title,linked.id):''}<div class="dialog-footer">${planButton('editpartner','Fișă completă',id)}${historyButton('partner',id)}${planButton('close','Închide')}</div>`);
 }
 function partnerCards(){
  if(!canBudget())return '';
@@ -1519,7 +1580,7 @@ function partnerCards(){
   groups[Math.max(0,index)].push(p);
  }
  return (pending.length?`<p>Parteneri salvați în acest browser</p>${pending.map(p=>planButton('import-partner','Transferă '+p.name,p.id)).join('')}`:'')+
- groups.map((members,i)=>!members.length?'':`<section class="crm-group"><h3>${stages[i][0]} · ${members.length}</h3>${members.sort((a,b)=>partnerDays(a)-partnerDays(b)||a.name.localeCompare(b.name,'ro')).map(p=>`<button type="button" class="crm-card" data-action="partner-detail" data-id="${esc(p.id)}"><span class="spaced"><strong>${esc(p.name)}</strong>${pill(partnerStage(p),i===3?'purple':'blue')}</span>${moneyLine(p)?`<span>${esc(moneyLine(p))}</span>`:''}${p.contactDue||p.nextAction?`<span class="small muted">${esc(p.nextAction||'Contactează partenerul')}${p.contactDue?' · '+fmtDate(p.contactDue):''}</span>`:''}</button>`).join('')}</section>`).join('')+
+ groups.map((members,i)=>!members.length?'':`<section class="crm-group"><h3>${stages[i][0]} · ${members.length}</h3>${members.sort((a,b)=>partnerDays(a)-partnerDays(b)||a.name.localeCompare(b.name,'ro')).map(p=>`<button type="button" class="crm-card" data-action="partner-detail" data-id="${esc(p.id)}"><span class="spaced"><strong>${esc(p.name)}</strong>${pill(partnerStage(p),i===3?'purple':'blue')}</span><span class="small muted">Responsabil · ${esc(partnerOwnerName(p))}</span>${moneyLine(p)?`<span>${esc(moneyLine(p))}</span>`:''}${p.contactDue||p.nextAction?`<span class="small muted">${esc(p.nextAction||'Contactează partenerul')}${p.contactDue?' · '+fmtDate(p.contactDue):''}</span>`:''}</button>`).join('')}</section>`).join('')+
  (!state.partners.length?'<p>Nu există parteneri înregistrați.</p>':'');
 }
 function renderBudget(){if(!canBudget())return '';let expenses=state.budget.filter(b=>b.type==='cost').reduce((s,b)=>s+(Number(b.amount)||0),0),income=state.budget.filter(b=>b.type==='income').reduce((s,b)=>s+(Number(b.amount)||0),0),taskExpenses=state.tasks.reduce((sum,t)=>sum+bookedCost(t),0),balance=income-expenses-taskExpenses;return heading('Parteneri','',`<button class="btn primary" data-action="partner">＋ Sponsor / partener</button><button class="btn" data-action="budget">＋ Linie bugetară</button>`)+sponsorTotals()+`<section class="panel"><div class="panel-pad item-list">${partnerReminders()}${partnerCards()}</div></section>`+`<div class="stat-grid">${stat('Cheltuieli planificate',euro(expenses+taskExpenses))}${stat('Venituri / finanțări',euro(income))}${stat('Sold estimat',euro(balance),balance<0?'gold-border':'accent-border')}${stat('Parteneri',state.partners.length)}</div><div><section class="panel"><div class="panel-header"><h2>Buget · sarcini ${euro(taskExpenses)}</h2><button class="btn sm" data-action="budget">＋ Adaugă</button></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Tip</th><th>Descriere</th><th>Stadiu</th><th class="number">RON</th><th></th></tr></thead><tbody>${state.tasks.filter(t=>bookedCost(t)>0 || (t.status==='done' && t.actualCost!=null)).map(t=>`<tr><td>Sarcină</td><td>${esc(t.title)}</td><td>${t.status==='done'&&t.actualCost!=null?'Efectiv':'Estimat'}</td><td>${euro(bookedCost(t))}</td><td><button class="btn sm" data-action="edittask" data-id="${esc(t.id)}">Edit</button></td></tr>`).join('')}${state.budget.map(b=>`<tr><td>${pill(b.type==='cost'?'Cost':'Venit',b.type==='cost'?'bad':'good')}</td><td><strong>${esc(b.name)}</strong> ${credit(b)} ${b.priceAuthor?pill("Sumă introdusă de "+b.priceAuthor):""}<div class="tiny muted">${esc(b.category||'')}</div></td><td>${esc(b.status||'Estimat')}</td><td class="number">${euro(b.amount)}</td><td><button class="btn sm" data-action="editbudget" data-id="${esc(b.id)}">Edit</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nu sunt încă introduse sume. Adaugă costuri și venituri.</td></tr>'}</tbody></table></div></section></div>`}
@@ -1863,14 +1924,14 @@ function editRoute(id=null,legacy=null){if(!planReady)return;const r=(legacy?loc
 function editVenue(id=null){if(!recordReady['venue'])return toast('Lista comună este indisponibilă. Reîncarcă pagina.');const v=state.venues.find(v=>v.id===id)||{};currentEdit={type:'venue',id,rev:v.rev,generation:calendarGeneration};modal(id?'Evaluează locația':'Adaugă locație',`<form data-form="venue">${label('Denumire locație',input('name',v.name||'','text','required'))}<div class="three-fields">${label('Localitate',input('location',v.location||'Bârlad'))}${label('Stadiu',select('status',['de analizat','propus','vizitat','aprobat','respins'],v.status||'de analizat'))}${label('Evaluare (0–5)',select('rating',[[0,'— neevaluat'],[1,'1/5'],[2,'2/5'],[3,'3/5'],[4,'4/5'],[5,'5/5']],Number(v.rating)||0))}</div><div class="two-fields">${label('Acces & accesibilitate',textarea('access',v.access||''))}${label('Parcare & circulație',textarea('parking',v.parking||''))}${label('Electricitate / apă',textarea('power',v.power||''))}${label('Avize / restricții',textarea('permits',v.permits||''))}${label('Avantaje',textarea('pros',v.pros||''))}${label('Dezavantaje',textarea('cons',v.cons||''))}</div>${label('Alte observații',textarea('notes',v.notes||''))}${footer('Salvează locația',!!id&&mayDelete(v))}</form>`)}
 function editEquipment(id=null){const e=state.equipment.find(e=>e.id===id)||{};currentEdit={type:'equipment',id};modal(id?'Modifică element':'Element logistic nou',`<form data-form="equipment">${label('Element',input('title',e.title||'','text','required'))}<div class="two-fields">${label('Categorie',select('group',['Start/Finish','Traseu','Siguranță','Sportivi','Echipă','Avize','Altele'],e.group||'Start/Finish'))}${label('Responsabil',input('owner',e.owner||''))}</div>${label('Stadiu',select('done',[['false','Necompletat'],['true','Pregătit / verificat']],String(!!e.done)))}${label('Observații',textarea('notes',e.notes||''))}${footer('Salvează elementul',!!id)}</form>`)}
 function editBudget(id=null){if(!canBudget())return;if(!calendarReady)return calendarAccount();const b=state.budget.find(b=>b.id===id)||{};currentEdit={type:'budget',id,rev:b.rev||1};modal(id?'Modifică linie bugetară':'Linie bugetară nouă',`<form data-form="budget">${label('Denumire',input('name',b.name||'','text','required'))}<div class="two-fields">${label('Tip',select('type',[['cost','Cost / cheltuială'],['income','Venit / finanțare']],b.type||'cost'))}${label('Valoare estimată (RON)',input('amount',b.amount||0,'number','min="0" step="0.01" required'))}</div><div class="two-fields">${label('Categorie',input('category',b.category||''))}${label('Stadiu',select('status',['estimat','ofertat','confirmat','plătit'],b.status||'estimat'))}</div>${footer('Salvează',!!id && mayDelete(b))}</form>`)}
-function editPartner(id=null,legacy=null){if(!canBudget()||!partnerReady)return;const p=(legacy?localPartners:state.partners).find(p=>p.id===(legacy||id))||{};currentEdit={type:'partner',id,legacy,rev:p.rev,generation:calendarGeneration};modal(id?'Modifică partener':'Adaugă partener',`<form data-form="partner">${label('Companie / organizație',input('name',p.name||'','text','required'))}<div class="two-fields">${label('Tip',select('type',['Sponsor','Partener logistic','Partener media','Autoritate / instituție','Altul'],p.type||'Sponsor'))}${label('Status',select('status',['prospect','contactat','ofertă trimisă','în negociere','confirmat','contract semnat','respins'],['încasat integral','încasat parțial'].includes(partnerStage(p))?'confirmat':partnerStage(p)))}</div>${label('Persoană de contact / alte detalii',input('contact',p.contact||''))}<div class="two-fields">${label('Telefon',input('phone',partnerContacts(p).phone,'tel','autocomplete="tel"'))}${label('E-mail',input('email',partnerContacts(p).email,'email','autocomplete="email"'))}</div>
+function editPartner(id=null,legacy=null){if(!canBudget()||!partnerReady)return;if(!sponsorOwners)return alert(sponsorSetup);const p=(legacy?localPartners:state.partners).find(p=>p.id===(legacy||id))||{};currentEdit={type:'partner',id,legacy,rev:p.rev,generation:calendarGeneration};modal(id?'Modifică partener':'Adaugă partener',`<form data-form="partner">${label('Companie / organizație',input('name',p.name||'','text','required'))}<div class="two-fields">${label('Tip',select('type',['Sponsor','Partener logistic','Partener media','Autoritate / instituție','Altul'],p.type||'Sponsor'))} ${sponsorStageField(p)}</div>${sponsorOwnerField(p)}${sponsorContactFields(p)}
  <div class="two-fields">${label('Sumă convenită (lei)',input('pledged',p.pledged??'','number','min="0" step="0.01"'))}${label('Total încasat până azi (lei)',input('received',p.received??'','number','min="0" step="0.01"'))}</div>
  ${label('Data ultimei încasări',input('paymentDate',p.paymentDate||'','date'))}
  ${id?`<label class="row"><input type="checkbox" name="recordContact" value="yes"> Am efectuat contactul astăzi</label>`:''}
  ${label('Următoarea acțiune',input('nextAction',p.nextAction||'','text','placeholder="Ex. Trimite contractul"'))}
  <div class="two-fields">${label('Termen pentru următoarea acțiune',input('contactDue',p.contactDue||'','date',!p.contactDue&&!permitted('tasks','create')?'readonly':''))}
  ${label('Reamintire cu zile înainte',input('reminderDays',p.reminderDays??2,'number','min="0" max="365" step="1" required'))}
- </div><p>${permitted('tasks','create')?'Cu termen setat, sarcina intră automat în lista lui '+esc(p.authorName||calendarMember.display_name)+'.':'Pentru o urmărire nouă ai nevoie de dreptul de a crea sarcini.'}</p>${label('Observații',textarea('notes',p.notes||''))}${footer(legacy?'Transferă partenerul':'Salvează partenerul',!!id&&mayDelete(p))}</form>`)}
+ </div><p>Primul contact creează o sarcină pentru responsabilul ales. Pentru următoarele acțiuni, completează termenul de contact.</p>${label('Observații',textarea('notes',p.notes||''))}${footer(legacy?'Transferă partenerul':'Salvează partenerul',!!id&&mayDelete(p))}</form>`)}
 function partnerPayload(d,edit){
  const name=d.name.trim();
  if(!name)throw Error('Completează denumirea partenerului.');
@@ -1884,17 +1945,38 @@ function partnerPayload(d,edit){
  const paymentDate=received?((old&&Number(old.received)!==received&&old.paymentDate===d.paymentDate?contactToday():d.paymentDate)||(Number(old?.received)!==received?contactToday():old?.paymentDate)||contactToday()):'';
  if(paymentDate>contactToday())throw Error('Data încasării nu poate fi în viitor.');
  const {recordContact,...fields}=d;
- if(!closed&&d.contactDue&&(!old?.contactDue||recordContact)&&!permitted('tasks','create'))throw Error('Pentru o urmărire nouă ai nevoie de dreptul de a crea sarcini.');
- return {...fields,name,pledged,received,status:recordContact&&status==='prospect'?'contactat':status,paymentDate,
-  contactRound:(Number(old?.contactRound)||0)+(recordContact?1:0),contactDue:closed?'':d.contactDue,
-  contactOwner:old?.authorId||calendarUser.id,reminderDays:Number(d.reminderDays),lastContact:recordContact?contactToday():old?.lastContact||''};
+ const newOwner=d.contactOwner||partnerOwnerId(old||{})||calendarUser.id;
+ if(!newOwner||(!sponsorOwners?.some(m=>m.user_id===newOwner)&&newOwner!==partnerOwnerId(old||{})))throw Error('Alege un responsabil din echipă.');
+ const wasFirst=old&&firstContactPending(old);
+ const contacted=!!recordContact||(wasFirst&&status!=='prospect'&&status!=='respins');
+ const consumeDate=old&&((recordContact&&!wasFirst&&d.nextAction===old.nextAction)||(wasFirst&&contacted&&!d.nextAction))&&d.contactDue===old.contactDue;
+ const due=closed||consumeDate?'':d.contactDue||'';
+ if(((!old&&status==='prospect')||(due&&(!old?.contactDue||recordContact)))&&!permitted('tasks','create'))throw Error('Pentru o urmărire nouă ai nevoie de dreptul de a crea sarcini.');
+ return {...(old?taskPayload(old):{}),...fields,name,pledged,received,status:recordContact&&status==='prospect'?'contactat':status,paymentDate,
+  contactRound:(Number(old?.contactRound)||0)+(contacted?1:0),contactDue:due,
+  contactOwner:newOwner,reminderDays:Number(d.reminderDays||0),lastContact:contacted?contactToday():old?.lastContact||''};
+}
+async function saveQuickPartner(form,contacted){
+ const p=state.partners.find(p=>p.id===form.dataset.id);
+ if(!p||p.rev!==Number(form.dataset.rev)||calendarGeneration!==Number(form.dataset.generation))return alert('Fișa s-a schimbat. Redeschide sponsorul înainte de salvare.');
+ if(!permitted('budget','edit')||!sponsorOwners)return;
+ const edit={type:'partner',id:p.id,rev:p.rev,generation:calendarGeneration};
+ try{
+  const payload=partnerPayload({...taskPayload(p),...getFormData(form),recordContact:contacted},edit);
+  const saved=await savePlan(null,false,edit,payload);
+  if(saved&&form.isConnected&&$('modal').open&&edit.generation===calendarGeneration)partnerDetail(p.id);
+ }catch(e){alert(e.message)}
 }
 async function markPartnerContact(id){
- if(!canBudget()||calendarBusy)return;
- const partner=state.partners.find(p=>p.id===id);
- if(!partner?.contactDue)return;
- const edit={type:'partner',id,rev:partner.rev,generation:calendarGeneration};
- await savePlan(null,false,edit,{...taskPayload(partner),contactDue:'',lastContact:contactToday(),status:partner.status==='prospect'?'contactat':partner.status});
+ if(!permitted('budget','edit')||!permitted('tasks','edit')||calendarBusy)return;
+ const p=state.partners.find(p=>p.id===id);
+ if(!p||(!firstContactPending(p)&&!p.contactDue))return;
+ const edit={type:'partner',id,rev:p.rev,generation:calendarGeneration};
+ try{
+  const payload=partnerPayload({...taskPayload(p),status:partnerStage(p),recordContact:true},edit);
+  const saved=await savePlan(null,false,edit,payload);
+  if(saved&&edit.generation===calendarGeneration)closeModal();
+ }catch(e){alert(e.message)}
 }
 function editMeeting(id=null){if(!recordReady['meeting'])return toast('Lista comună este indisponibilă. Reîncarcă pagina.');const m=state.meetings.find(m=>m.id===id)||{};currentEdit={type:'meeting',id,rev:m.rev,generation:calendarGeneration};modal(id?'Modifică ședința':'Ședință nouă',`<form data-form="meeting">${label('Titlu',input('title',m.title||'','text','required'))}<div class="two-fields">${label('Data',input('date',m.date||contactToday(),'date','required'))}${label('Status',select('status',['planificată','încheiată','anulată'],m.status||'planificată'))}</div>${label('Agenda / proces-verbal',textarea('notes',m.notes||'','rows="7"'))}${footer('Salvează ședința',!!id&&mayDelete(m))}</form>`)}
 function editDecision(id=null){if(!recordReady['decision'])return toast('Lista comună este indisponibilă. Reîncarcă pagina.');const d=state.decisions.find(d=>d.id===id)||{};currentEdit={type:'decision',id,rev:d.rev,generation:calendarGeneration};modal(id?'Modifică discuția sau decizia':'Discuție sau decizie nouă',`<form data-form="decision">${label('Decizie / subiect',input('title',d.title||'','text','required'))}<div class="two-fields">${label('Stadiu',select('status',['în discuție','adoptată','respinsă','amânată'],d.status||'în discuție'))}${label('Data',input('date',d.date||contactToday(),'date'))}</div>${label('Context și argumente',textarea('notes',d.notes||'','rows="4"'))}${footer('Salvează decizia',!!id&&mayDelete(d))}</form>`)}
@@ -1903,6 +1985,7 @@ function replaceItem(type,record,id){if(!id&&calendarMember){record.authorName=c
 async function parseGPX(file){const xml=new DOMParser().parseFromString(await file.text(),'application/xml');if(xml.querySelector('parsererror'))throw Error('Fișierul nu este XML GPX valid.');let pts=[...xml.getElementsByTagNameNS('*','trkpt')];if(!pts.length)pts=[...xml.getElementsByTagNameNS('*','rtept')];if(!pts.length)pts=[...xml.getElementsByTagName('trkpt')];if(!pts.length)pts=[...xml.getElementsByTagName('rtept')];const data=pts.map(p=>{const lat=Number(p.getAttribute('lat')||NaN),lon=Number(p.getAttribute('lon')||NaN);const ele=[...p.children].find(x=>x.localName==='ele');return {lat,lon,segment:p.parentNode,ele:ele?Number(ele.textContent):null}}).filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180);if(data.length<2)throw Error('GPX-ul trebuie să conțină minimum două puncte GPS.');let total=0,asc=0;data[0].km=0;for(let i=1;i<data.length;i++){const a=data[i-1],b=data[i],x=(b.lat-a.lat)*Math.PI/180,y=(b.lon-a.lon)*Math.PI/180,h=Math.sin(x/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(y/2)**2;const dist=6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));if(a.segment!==b.segment){b.km=total;continue}total+=dist;b.km=total;if(Number.isFinite(a.ele)&&Number.isFinite(b.ele)){const diff=b.ele-a.ele;if(diff>=3&&diff<150)asc+=diff}}const step=Math.max(1,Math.ceil(data.length/1200));const samples=data.filter((x,i)=>i%step===0||i===data.length-1);const kmAt=samples.map(p=>Number(p.km.toFixed(2)));const coords=samples.map(x=>[Number(x.lat.toFixed(6)),Number(x.lon.toFixed(6))]);return {km:Number(total.toFixed(2)),ascent:Math.round(asc),coords,kmAt};}
 /* Save forms */
 document.addEventListener('submit',async ev=>{const form=ev.target.closest('form[data-form]');if(!form)return;ev.preventDefault();const kind=form.dataset.form,d=getFormData(form),id=currentEdit.id,old=state[({event:'events',task:'tasks',route:'routes',venue:'venues',equipment:'equipment',budget:'budget',partner:'partners',meeting:'meetings',decision:'decisions',agenda:'agenda',risk:'risks'})[kind]]?.find(x=>x.id===id)||{};
+ if(kind==='partner-quick')return saveQuickPartner(form,ev.submitter?.value==='contact');
  if(kind==='task-step')return saveStep(form);
  if(kind==='domain')return changeDomain(form.dataset.key?'rename':'create',form);
  if(kind==='group-rights')return saveGroupRights(form);
@@ -2062,7 +2145,7 @@ function followEditor(id){
  const task=state.tasks.find(t=>t.id===id);
  if(!canBudget()||!task)return;
  if(!state.partners.some(p=>p.id===task.partnerId))return toast('Fișa partenerului a fost ștearsă.');
- return editPartner(task.partnerId);
+ return partnerDetail(task.partnerId);
 }
 function syncTaskFinish(form){
  if(!form||form.dataset.form!=='task')return;
@@ -2078,9 +2161,10 @@ function taskWorkflow(id,action){
  if(action==='finish-task'&&openRequirements(target).length)return alert('Finalizează întâi subsarcinile și dependențele deschise.');
 
  if(id.startsWith('bhc-follow:')){
+  if(target.status==='done')return;
   if(action==='finish-task'){
    const p=state.partners.find(p=>p.id===state.tasks.find(t=>t.id===id)?.partnerId);
-   if(p&&confirm('Închei această urmărire pentru '+p.name+'?'))return markPartnerContact(p.id);
+   if(p&&confirm(target.followKind==='first-contact'?'Confirmi că ai luat legătura cu '+p.name+'?':'Închei această urmărire pentru '+p.name+'?'))return markPartnerContact(p.id);
    return;
   }
   return followEditor(id);
